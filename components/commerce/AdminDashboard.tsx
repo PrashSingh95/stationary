@@ -5,10 +5,13 @@ import Link from 'next/link';
 import {
   Boxes,
   IndianRupee,
+  LayoutDashboard,
   PackageCheck,
   Pencil,
   Plus,
   Save,
+  Settings2,
+  Tags,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -93,6 +96,20 @@ type ApiAdminOrder = {
   status: OrderStatus;
 };
 
+type AdminSection = 'overview' | 'products' | 'categories' | 'orders' | 'store';
+
+const adminNavigation: Array<{
+  id: AdminSection;
+  label: string;
+  Icon: typeof LayoutDashboard;
+}> = [
+  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+  { id: 'products', label: 'Products', Icon: Boxes },
+  { id: 'categories', label: 'Categories', Icon: Tags },
+  { id: 'orders', label: 'Orders', Icon: PackageCheck },
+  { id: 'store', label: 'Store details', Icon: Settings2 },
+];
+
 const emptyForm: ProductForm = {
   id: '',
   name: '',
@@ -136,6 +153,7 @@ export function AdminDashboard() {
     updateShopSettings,
   } = useCommerce();
   const [form, setForm] = useState<ProductForm>(emptyForm);
+  const [activeSection, setActiveSection] = useState<AdminSection>('products');
   const [categoryForm, setCategoryForm] =
     useState<CategoryForm>(emptyCategoryForm);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -496,20 +514,60 @@ export function AdminDashboard() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 shadow-sm">
-        <p className="text-sm text-muted-foreground">
-          Signed in as <span className="font-semibold text-foreground">{user.email}</span>
-        </p>
+    <div className="grid gap-5 lg:grid-cols-[248px_minmax(0,1fr)]">
+      <aside className="h-fit rounded-xl border border-border bg-card p-4 shadow-sm lg:sticky lg:top-6">
+        <div className="mb-5 px-2">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-teal-700">Store admin</p>
+          <p className="mt-2 truncate text-sm font-semibold" title={user.email}>{user.email}</p>
+        </div>
+        <nav aria-label="Admin sections" className="flex gap-2 overflow-x-auto lg:grid lg:overflow-visible">
+          {adminNavigation.map(({ id, label, Icon }) => (
+            <button
+              aria-current={activeSection === id ? 'page' : undefined}
+              className={`flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-semibold transition ${
+                activeSection === id
+                  ? 'bg-teal-700 text-white shadow-sm'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+              key={id}
+              onClick={() => setActiveSection(id)}
+              type="button"
+            >
+              <Icon className="size-4" />
+              {label}
+              {id === 'orders' && orders.length > 0 ? (
+                <span className={`ml-auto rounded-full px-2 py-0.5 text-xs ${activeSection === id ? 'bg-white/15 text-white' : 'bg-muted text-foreground'}`}>
+                  {orders.length}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </nav>
         <button
-          className="rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
+          className="mt-5 w-full rounded-lg border border-border px-3 py-2 text-left text-sm font-semibold hover:bg-muted"
           onClick={logout}
           type="button"
         >
           Sign out
         </button>
-      </div>
-      <div className="grid gap-4 md:grid-cols-4">
+      </aside>
+
+      <div className="min-w-0 space-y-6">
+        <header className="rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-teal-700">Store administration</p>
+          <h1 className="mt-1 text-2xl font-black tracking-tight">
+            {adminNavigation.find((item) => item.id === activeSection)?.label}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {activeSection === 'overview' && 'A quick view of your shop performance and inventory.'}
+            {activeSection === 'products' && 'Add products, update prices and discounts, and manage stock.'}
+            {activeSection === 'categories' && 'Organize and maintain the categories shown in your storefront.'}
+            {activeSection === 'orders' && 'Review customer details and keep order statuses up to date.'}
+            {activeSection === 'store' && 'Manage the shop name, contact details, and opening hours.'}
+          </p>
+        </header>
+
+      {activeSection === 'overview' ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
           { Icon: PackageCheck, label: 'Orders', value: orders.length },
           { Icon: IndianRupee, label: 'Revenue', value: `₹${revenue}` },
@@ -525,15 +583,15 @@ export function AdminDashboard() {
             <p className="text-2xl font-bold">{value}</p>
           </div>
         ))}
-      </div>
+      </div> : null}
 
-      <StoreSettingsEditor
+      {activeSection === 'store' ? <StoreSettingsEditor
         key={JSON.stringify(settings)}
         settings={settings}
         onSave={saveStoreSettings}
-      />
+      /> : null}
 
-      {orders.length > 0 ? (
+      {activeSection === 'orders' ? orders.length > 0 ? (
         <section className="rounded-lg border border-border bg-card p-5 shadow-sm">
           <h2 className="text-lg font-bold">Orders</h2>
           {ordersError ? <p className="mt-2 text-sm font-medium text-rose-700" role="alert">{ordersError}</p> : null}
@@ -589,9 +647,19 @@ export function AdminDashboard() {
             </table>
           </div>
         </section>
+      ) : (
+        <section className="rounded-lg border border-dashed border-border bg-card p-8 text-center">
+          <PackageCheck className="mx-auto size-8 text-teal-700" />
+          <h2 className="mt-3 text-xl font-bold">No orders yet</h2>
+          {ordersError ? (
+            <p className="mt-2 text-sm font-medium text-rose-700" role="alert">{ordersError}</p>
+          ) : (
+            <p className="mt-2 text-sm text-muted-foreground">New customer orders will appear here.</p>
+          )}
+        </section>
       ) : null}
 
-      <section className="grid gap-6 lg:grid-cols-[390px_1fr]">
+      {activeSection === 'products' ? <section className="grid gap-6 lg:grid-cols-[390px_1fr]">
         <form
           className="h-fit rounded-lg border border-border bg-card p-5 shadow-sm"
           onSubmit={submitProduct}
@@ -891,29 +959,9 @@ export function AdminDashboard() {
             </table>
           </div>
         </section>
-      </section>
+      </section> : null}
 
-      {orders.length === 0 ? (
-        <section
-          aria-labelledby="orders-empty-heading"
-          className="rounded-lg border border-dashed border-border bg-card p-4 shadow-sm"
-        >
-          <h2 className="text-base font-bold" id="orders-empty-heading">
-            Orders
-          </h2>
-          {ordersError ? (
-            <p className="mt-1 text-sm font-medium text-rose-700" role="alert">
-              {ordersError}
-            </p>
-          ) : (
-            <p className="mt-1 text-sm text-muted-foreground">
-              No orders yet. New customer orders will appear here.
-            </p>
-          )}
-        </section>
-      ) : null}
-
-      <section className="rounded-lg border border-border bg-card p-5 shadow-sm">
+      {activeSection === 'categories' ? <section className="rounded-lg border border-border bg-card p-5 shadow-sm">
         <div className="grid gap-5 lg:grid-cols-[340px_1fr]">
           <form
             className="rounded-lg border border-border p-4"
@@ -1030,7 +1078,8 @@ export function AdminDashboard() {
             </div>
           </div>
         </div>
-      </section>
+      </section> : null}
+      </div>
     </div>
   );
 }
