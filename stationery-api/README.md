@@ -6,11 +6,19 @@ Phase 2A backend foundation for the stationery shop.
 
 1. Create a PostgreSQL database named `baba_pustak_bhandar`.
 2. Copy `.env.example` to `.env` and update values.
-3. Run the SQL in `migrations/001_initial.sql`.
+3. Apply migrations `001_initial.sql` through `004_store_settings.sql` in order.
 4. Start the API:
 
 ```bash
 go run ./cmd/server
+```
+
+The demo seed account is `admin@bpb.local` / `admin1234`. New registrations are
+customer accounts. To grant admin access to an account, set its role directly
+in PostgreSQL after verifying the account owner:
+
+```sql
+update users set role = 'admin' where email = 'owner@example.com';
 ```
 
 ## Implemented endpoints
@@ -20,6 +28,7 @@ go run ./cmd/server
 - `POST /api/v1/auth/login`
 - `POST /api/v1/auth/logout`
 - `GET /api/v1/auth/me`
+- `GET /api/v1/settings`
 - `GET /api/v1/categories`
 - `GET /api/v1/categories/{slug}`
 - `GET /api/v1/categories/{slug}/products`
@@ -44,3 +53,7 @@ go run ./cmd/server
 - `PATCH /api/v1/admin/products/{id}`
 - `DELETE /api/v1/admin/products/{id}`
 - `GET /api/v1/admin/inventory`
+- `POST /api/v1/admin/categories`
+- `PATCH /api/v1/admin/categories/{slug}`
+- `DELETE /api/v1/admin/categories/{slug}`
+- `PATCH /api/v1/admin/settings`

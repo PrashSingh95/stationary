@@ -21,8 +21,8 @@ export default function LoginPage() {
           </h1>
           <p className="mt-4 max-w-xl leading-7 text-muted-foreground">
             Use a customer account to place orders, view order history, and track
-            delivery status. Admin demo access is available with an email that
-            contains “admin”.
+            delivery status. Store administration is limited to the configured
+            admin account.
           </p>
         </section>
         <LoginForm />

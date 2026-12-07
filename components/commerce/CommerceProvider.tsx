@@ -12,6 +12,8 @@ import {
 import { products } from '@/data/products';
 import { categories } from '@/data/categories';
 import { getProductPricing } from '@/lib/commerce/pricing';
+import { shop, type ShopSettings } from '@/data/shop';
+import { apiBaseUrl, apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api/client';
 import type {
   Address,
   CartLine,
@@ -32,7 +34,9 @@ type CommerceContextValue = {
   cart: CartLine[];
   orders: Order[];
   products: Product[];
+  deletedProductIds: string[];
   categories: Category[];
+  settings: ShopSettings;
   productsById: Map<string, Product>;
   cartItems: Array<{
     product: Product;
@@ -46,20 +50,23 @@ type CommerceContextValue = {
   cartTotal: number;
   cartDiscountAmount: number;
   cartGrandTotal: number;
-  login: (email: string, password: string) => CommerceUser;
-  register: (name: string, email: string, password: string) => CommerceUser;
+  login: (email: string, password: string) => Promise<CommerceUser>;
+  register: (name: string, email: string, password: string) => Promise<CommerceUser>;
   logout: () => void;
   addToCart: (product: Product, quantity?: number) => void;
   updateQuantity: (productId: string, quantity: number) => void;
   removeFromCart: (productId: string) => void;
   clearCart: () => void;
-  placeOrder: (input: CheckoutInput) => Order;
+  placeOrder: (input: CheckoutInput) => Promise<Order>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
   createProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
   deleteProduct: (productId: string) => void;
   updateProductStock: (productId: string, stockQuantity: number) => void;
   createCategory: (category: Category) => void;
+  updateCategory: (category: Category, previousSlug: string) => void;
+  deleteCategory: (categorySlug: string) => void;
+  updateShopSettings: (settings: ShopSettings) => void;
 };
 
 const storageKey = 'bpb-commerce-v2';
@@ -70,7 +77,9 @@ type StoredState = {
   cart: CartLine[];
   orders: Order[];
   products: Product[];
+  deletedProductIds: string[];
   categories: Category[];
+  settings: ShopSettings;
 };
 
 const initialState: StoredState = {
@@ -81,7 +90,9 @@ const initialState: StoredState = {
     ...product,
     stockQuantity: product.stockQuantity ?? (product.inStock ? 20 : 0),
   })),
+  deletedProductIds: [],
   categories,
+  settings: shop,
 };
 
 export function CommerceProvider({ children }: { children: ReactNode }) {
@@ -99,15 +110,17 @@ export function CommerceProvider({ children }: { children: ReactNode }) {
         try {
           const parsed = JSON.parse(stored) as Partial<StoredState>;
           setState({
-            user: parsed.user ?? null,
+            user: null,
             cart: parsed.cart ?? [],
             orders: parsed.orders ?? [],
             products: parsed.products?.length
               ? parsed.products
               : initialState.products,
+            deletedProductIds: parsed.deletedProductIds ?? [],
             categories: parsed.categories?.length
               ? parsed.categories
               : initialState.categories,
+            settings: parsed.settings ?? initialState.settings,
           });
         } catch {
           setState(initialState);
@@ -117,6 +130,29 @@ export function CommerceProvider({ children }: { children: ReactNode }) {
       setHasLoadedStoredState(true);
     });
   }, []);
+
+  useEffect(() => {
+    if (!hasLoadedStoredState || !apiBaseUrl) return;
+    let active = true;
+    void Promise.all([
+      apiGet<CommerceUser>('/api/v1/auth/me'),
+      apiGet<Product[]>('/api/v1/products'),
+      apiGet<Category[]>('/api/v1/categories'),
+      apiGet<ShopSettings>('/api/v1/settings'),
+    ]).then(([user, remoteProducts, remoteCategories, remoteSettings]) => {
+      if (!active) return;
+      setState((current) => ({
+        ...current,
+        user,
+        products: remoteProducts ?? current.products,
+        categories: remoteCategories ?? current.categories,
+        settings: remoteSettings ?? current.settings,
+      }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [hasLoadedStoredState]);
 
   useEffect(() => {
     if (!hasLoadedStoredState) return;
@@ -176,25 +212,35 @@ export function CommerceProvider({ children }: { children: ReactNode }) {
     cart: state.cart,
     orders: state.orders,
     products: state.products,
+    deletedProductIds: state.deletedProductIds,
     categories: state.categories,
+    settings: state.settings,
     productsById,
     cartItems,
     cartCount,
     cartTotal,
     cartDiscountAmount,
     cartGrandTotal,
-    login(email) {
-      const role = email.toLowerCase().includes('admin') ? 'admin' : 'customer';
-      return upsertUser(
-        role === 'admin' ? 'Shop Admin' : 'Customer',
-        email,
-        role,
+    async login(email, password) {
+      if (!apiBaseUrl) throw new Error('Authentication service is not configured.');
+      const user = await apiPost<CommerceUser, { email: string; password: string }>(
+        '/api/v1/auth/login',
+        { email, password },
       );
+      if (!user) throw new Error('Email or password is incorrect.');
+      return upsertUser(user.name, user.email, user.role);
     },
-    register(name, email) {
-      return upsertUser(name, email, 'customer');
+    async register(name, email, password) {
+      if (!apiBaseUrl) throw new Error('Authentication service is not configured.');
+      const user = await apiPost<CommerceUser, { name: string; email: string; password: string }>(
+        '/api/v1/auth/register',
+        { name, email, password },
+      );
+      if (!user) throw new Error('Could not create the account. Check the details and try again.');
+      return upsertUser(user.name, user.email, user.role);
     },
     logout() {
+      if (apiBaseUrl) void apiPost<{ loggedOut: boolean }>('/api/v1/auth/logout');
       setState((current) => ({ ...current, user: null }));
     },
     addToCart(product, quantity = 1) {
@@ -233,25 +279,65 @@ export function CommerceProvider({ children }: { children: ReactNode }) {
     clearCart() {
       setState((current) => ({ ...current, cart: [] }));
     },
-    placeOrder(input) {
+    async placeOrder(input) {
       const user = state.user ?? {
         id: 'guest',
         name: 'Guest Customer',
         email: 'guest@bpb.local',
         role: 'customer',
       };
-      const address = { ...input.address, id: `addr-${Date.now()}` };
+      let addressId = `addr-${Date.now()}`;
+      let serverOrder: { id: string; totalAmount: number; paymentStatus: 'PENDING' | 'PAID' } | null = null;
+      if (apiBaseUrl) {
+        if (!state.user) throw new Error('Sign in before placing an order.');
+        type RemoteCart = {
+          items: Array<{ id: string; quantity: number; product: Product }>;
+        };
+        const remoteCart = await apiGet<RemoteCart>('/api/v1/cart');
+        if (!remoteCart) throw new Error('Could not prepare your cart for checkout.');
+        const wantedItems = new Map(state.cart.map((line) => [line.productId, line.quantity]));
+        for (const item of remoteCart.items) {
+          const quantity = wantedItems.get(item.product.id);
+          if (quantity === undefined) {
+            const removed = await apiDelete<{ deleted: boolean }>(`/api/v1/cart/items/${encodeURIComponent(item.id)}`);
+            if (!removed) throw new Error('Could not sync your cart. Please try again.');
+          } else {
+            const updated = await apiPatch<RemoteCart>(`/api/v1/cart/items/${encodeURIComponent(item.id)}`, { quantity });
+            if (!updated) throw new Error('Could not sync your cart. Please try again.');
+            wantedItems.delete(item.product.id);
+          }
+        }
+        for (const [productId, quantity] of wantedItems) {
+          const added = await apiPost<RemoteCart, { productId: string; quantity: number }>(
+            '/api/v1/cart/items',
+            { productId, quantity },
+          );
+          if (!added) throw new Error('Could not sync your cart. Please try again.');
+        }
+        const savedAddress = await apiPost<{ id: string }, Omit<Address, 'id'>>(
+          '/api/v1/addresses',
+          input.address,
+        );
+        if (!savedAddress) throw new Error('Could not save the delivery address.');
+        addressId = savedAddress.id;
+        serverOrder = await apiPost<{ id: string; totalAmount: number; paymentStatus: 'PENDING' | 'PAID' }, { addressId: string; paymentMethod: PaymentMethod }>(
+          '/api/v1/orders',
+          { addressId, paymentMethod: input.paymentMethod },
+        );
+        if (!serverOrder) throw new Error('Could not place the order. Please check stock and try again.');
+      }
+      const address = { ...input.address, id: addressId };
       const order: Order = {
-        id: `BPB-${Date.now().toString().slice(-8)}`,
+        id: serverOrder?.id ?? `BPB-${Date.now().toString().slice(-8)}`,
         user,
         items: cartItems,
         address,
         paymentMethod: input.paymentMethod,
-        paymentStatus: input.paymentMethod === 'COD' ? 'PENDING' : 'PAID',
+        paymentStatus: serverOrder?.paymentStatus ?? (input.paymentMethod === 'COD' ? 'PENDING' : 'PAID'),
         status: 'PENDING',
         subtotal: cartTotal,
         discountAmount: cartDiscountAmount,
-        total: cartGrandTotal,
+        total: serverOrder?.totalAmount ?? cartGrandTotal,
         createdAt: new Date().toISOString(),
       };
 
@@ -290,6 +376,7 @@ export function CommerceProvider({ children }: { children: ReactNode }) {
     createProduct(product) {
       setState((current) => ({
         ...current,
+        deletedProductIds: current.deletedProductIds.filter((id) => id !== product.id),
         products: [
           {
             ...product,
@@ -303,22 +390,21 @@ export function CommerceProvider({ children }: { children: ReactNode }) {
     updateProduct(product) {
       setState((current) => ({
         ...current,
-        products: current.products.map((item) =>
-          item.id === product.id
-            ? {
-                ...product,
-                stockQuantity:
-                  product.stockQuantity ?? (product.inStock ? 1 : 0),
-                inStock:
-                  (product.stockQuantity ?? (product.inStock ? 1 : 0)) > 0,
-              }
-            : item,
-        ),
+        deletedProductIds: current.deletedProductIds.filter((id) => id !== product.id),
+        products: [
+          {
+            ...product,
+            stockQuantity: product.stockQuantity ?? (product.inStock ? 1 : 0),
+            inStock: (product.stockQuantity ?? (product.inStock ? 1 : 0)) > 0,
+          },
+          ...current.products.filter((item) => item.id !== product.id),
+        ],
       }));
     },
     deleteProduct(productId) {
       setState((current) => ({
         ...current,
+        deletedProductIds: [...new Set([...current.deletedProductIds, productId])],
         products: current.products.filter(
           (product) => product.id !== productId,
         ),
@@ -348,6 +434,30 @@ export function CommerceProvider({ children }: { children: ReactNode }) {
           ...current.categories.filter((item) => item.slug !== category.slug),
         ],
       }));
+    },
+    updateCategory(category, previousSlug) {
+      setState((current) => ({
+        ...current,
+        categories: current.categories.map((item) =>
+          item.slug === previousSlug ? category : item,
+        ),
+        products: current.products.map((product) =>
+          product.category === previousSlug
+            ? { ...product, category: category.slug }
+            : product,
+        ),
+      }));
+    },
+    deleteCategory(categorySlug) {
+      setState((current) => ({
+        ...current,
+        categories: current.categories.filter(
+          (category) => category.slug !== categorySlug,
+        ),
+      }));
+    },
+    updateShopSettings(settings) {
+      setState((current) => ({ ...current, settings }));
     },
   };
 

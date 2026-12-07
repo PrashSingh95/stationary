@@ -21,8 +21,13 @@ export function ShopFilters({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState(initialCategory);
   const [sort, setSort] = useState<SortMode>('popular');
-  const { categories, products: managedProducts } = useCommerce();
-  const displayProducts = managedProducts.length ? managedProducts : products;
+  const { categories, products: managedProducts, deletedProductIds } = useCommerce();
+  const displayProducts = useMemo(() => {
+    const catalog = new Map(products.map((product) => [product.id, product]));
+    managedProducts.forEach((product) => catalog.set(product.id, product));
+    deletedProductIds.forEach((id) => catalog.delete(id));
+    return Array.from(catalog.values());
+  }, [deletedProductIds, managedProducts, products]);
 
   const visibleProducts = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();

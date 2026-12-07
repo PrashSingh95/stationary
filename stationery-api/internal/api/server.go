@@ -42,6 +42,7 @@ func (s *Server) Routes() http.Handler {
 
 		r.Get("/products", s.listProducts)
 		r.Get("/products/{slug}", s.getProduct)
+		r.Get("/settings", s.getStoreSettings)
 		r.Get("/categories", s.listCategories)
 		r.Get("/categories/{slug}", s.getCategory)
 		r.Get("/categories/{slug}/products", s.getCategoryProducts)
@@ -80,6 +81,10 @@ func (s *Server) Routes() http.Handler {
 			r.Patch("/products/{id}", s.adminUpdateProduct)
 			r.Delete("/products/{id}", s.adminDeleteProduct)
 			r.Get("/inventory", s.adminInventory)
+			r.Post("/categories", s.adminCreateCategory)
+			r.Patch("/categories/{slug}", s.adminUpdateCategory)
+			r.Delete("/categories/{slug}", s.adminDeleteCategory)
+			r.Patch("/settings", s.updateStoreSettings)
 		})
 	})
 

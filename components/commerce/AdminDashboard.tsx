@@ -1,6 +1,6 @@
 'use client';
 
-import { type ChangeEvent, useMemo, useState } from 'react';
+import { type ChangeEvent, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Boxes,
@@ -20,8 +20,16 @@ import {
   normalizeDiscountPercent,
 } from '@/lib/commerce/pricing';
 import { productImageMap } from '@/lib/product-images';
+import {
+  apiBaseUrl,
+  apiDelete,
+  apiGet,
+  apiPatch,
+  apiPost,
+} from '@/lib/api/client';
 import type { OrderStatus } from '@/types/commerce';
 import type { Category, Product } from '@/types/product';
+import type { ShopSettings } from '@/data/shop';
 
 const statuses: OrderStatus[] = [
   'PENDING',
@@ -53,6 +61,36 @@ type CategoryForm = {
   name: string;
   slug: string;
   description: string;
+  color: string;
+};
+
+type AdminOrder = {
+  id: string;
+  user: { email: string; name: string };
+  phone: string;
+  address: string;
+  total: number;
+  discountAmount: number;
+  paymentMethod: string;
+  status: OrderStatus;
+};
+
+type ApiAdminOrder = {
+  id: string;
+  user?: { email?: string; name?: string };
+  address?: {
+    phone?: string;
+    line1?: string;
+    line2?: string;
+    city?: string;
+    state?: string;
+    postalCode?: string;
+  };
+  total?: number;
+  totalAmount?: number;
+  discountAmount?: number;
+  paymentMethod: string;
+  status: OrderStatus;
 };
 
 const emptyForm: ProductForm = {
@@ -76,28 +114,102 @@ const emptyCategoryForm: CategoryForm = {
   name: '',
   slug: '',
   description: '',
+  color: 'bg-muted text-muted-foreground',
 };
 
 export function AdminDashboard() {
   const {
     user,
-    orders,
-    products,
+    logout,
+    orders: localOrders,
+    products: localProducts,
+    deletedProductIds,
     categories,
     updateOrderStatus,
     createProduct,
     updateProduct,
     deleteProduct,
-    updateProductStock,
     createCategory,
+    updateCategory,
+    deleteCategory,
+    settings,
+    updateShopSettings,
   } = useCommerce();
   const [form, setForm] = useState<ProductForm>(emptyForm);
   const [categoryForm, setCategoryForm] =
     useState<CategoryForm>(emptyCategoryForm);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingCategorySlug, setEditingCategorySlug] = useState<string | null>(null);
+  const [categoryError, setCategoryError] = useState('');
+  const [inventoryError, setInventoryError] = useState('');
+  const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
+  const [apiProducts, setApiProducts] = useState<Product[]>([]);
+  const [apiOrders, setApiOrders] = useState<AdminOrder[]>([]);
+  const [ordersError, setOrdersError] = useState('');
   const [formError, setFormError] = useState('');
   const [imageError, setImageError] = useState('');
   const pricingPreview = getFormPricing(form);
+
+  const products = useMemo(() => {
+    const catalog = new Map(apiProducts.map((product) => [product.id, product]));
+    localProducts.forEach((product) => catalog.set(product.id, product));
+    deletedProductIds.forEach((id) => catalog.delete(id));
+    return Array.from(catalog.values());
+  }, [apiProducts, deletedProductIds, localProducts]);
+
+  const orders = useMemo<AdminOrder[]>(() => {
+    const apiOrderIds = new Set(apiOrders.map((order) => order.id));
+    return [
+      ...localOrders
+        .filter((order) => !apiOrderIds.has(order.id))
+        .map((order) => ({
+          id: order.id,
+          user: { email: order.user.email, name: order.user.name },
+          phone: order.address.phone,
+          address: [order.address.line1, order.address.line2, order.address.city, order.address.state, order.address.postalCode].filter(Boolean).join(', '),
+          total: order.total,
+          discountAmount: order.discountAmount,
+          paymentMethod: order.paymentMethod,
+          status: order.status,
+        })),
+      ...apiOrders,
+    ];
+  }, [apiOrders, localOrders]);
+
+  useEffect(() => {
+    let active = true;
+    void apiGet<Product[]>('/api/v1/products').then((result) => {
+      if (active && result) setApiProducts(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!apiBaseUrl || user?.role !== 'admin') return;
+    let active = true;
+    void apiGet<ApiAdminOrder[]>('/api/v1/admin/orders').then((result) => {
+      if (!active) return;
+      if (result) {
+        setApiOrders(result.map((order) => ({
+          id: order.id,
+          user: { email: order.user?.email ?? 'Customer', name: order.user?.name ?? 'Customer' },
+          phone: order.address?.phone ?? '',
+          address: [order.address?.line1, order.address?.line2, order.address?.city, order.address?.state, order.address?.postalCode].filter(Boolean).join(', '),
+          total: order.total ?? order.totalAmount ?? 0,
+          discountAmount: order.discountAmount ?? 0,
+          paymentMethod: order.paymentMethod,
+          status: order.status,
+        })));
+      } else {
+        setOrdersError('Could not load server orders. Check your admin access.');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.role]);
 
   const revenue = orders.reduce((sum, order) => sum + order.total, 0);
   const lowStock = products.filter(
@@ -118,7 +230,7 @@ export function AdminDashboard() {
       <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center">
         <h2 className="text-xl font-bold">Admin login required</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          For this demo, sign in with any email that contains “admin”.
+          Sign in with an account that has the admin role.
         </p>
         <Link
           className="mt-5 inline-flex h-10 items-center justify-center rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800"
@@ -135,8 +247,8 @@ export function AdminDashboard() {
       <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center">
         <h2 className="text-xl font-bold">Admin access required</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          Your account is signed in as a customer. Log in again with an email
-          containing “admin”.
+          This account does not have the admin role. Sign in with the configured
+          store admin account.
         </p>
         <Link
           className="mt-5 inline-flex h-10 items-center justify-center rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800"
@@ -195,7 +307,7 @@ export function AdminDashboard() {
     });
   }
 
-  function submitProduct(event: { preventDefault: () => void }) {
+  async function submitProduct(event: { preventDefault: () => void }) {
     event.preventDefault();
     const error = validateProductForm(form);
     if (error) {
@@ -203,21 +315,166 @@ export function AdminDashboard() {
       return;
     }
     const product = formToProduct(form, editingId);
-    if (editingId) {
-      updateProduct(product);
-    } else {
-      createProduct(product);
+    if (apiBaseUrl) {
+      const result = editingId
+        ? await apiPatch<{ updated: boolean }>(
+            `/api/v1/admin/products/${encodeURIComponent(product.id)}`,
+            { ...product, active: true },
+          )
+        : await apiPost<Product>('/api/v1/admin/products', product);
+      if (!result) {
+        setFormError('Could not save product. Check your admin access and try again.');
+        return;
+      }
     }
+    if (editingId) updateProduct(product);
+    else createProduct(product);
     setEditingId(null);
     setFormError('');
     setImageError('');
     setForm(emptyForm);
   }
 
-  function submitCategory(event: { preventDefault: () => void }) {
+  async function submitCategory(event: { preventDefault: () => void }) {
     event.preventDefault();
-    createCategory(formToCategory(categoryForm));
+    const category = formToCategory(categoryForm);
+    if (
+      categories.some(
+        (item) => item.slug === category.slug && item.slug !== editingCategorySlug,
+      )
+    ) {
+      setCategoryError('A category with this slug already exists.');
+      return;
+    }
+    if (apiBaseUrl) {
+      const result = editingCategorySlug
+        ? await apiPatch<Category>(
+            `/api/v1/admin/categories/${encodeURIComponent(editingCategorySlug)}`,
+            category,
+          )
+        : await apiPost<Category>('/api/v1/admin/categories', category);
+      if (!result) {
+        setCategoryError('Could not save category. Check your admin access and try again.');
+        return;
+      }
+    }
+    if (editingCategorySlug) {
+      updateCategory(category, editingCategorySlug);
+    } else {
+      createCategory(category);
+    }
+    setEditingCategorySlug(null);
+    setCategoryError('');
     setCategoryForm(emptyCategoryForm);
+  }
+
+  function editCategory(category: Category) {
+    setEditingCategorySlug(category.slug);
+    setCategoryError('');
+    setCategoryForm({
+      name: category.name,
+      slug: category.slug,
+      description: category.description,
+      color: category.color,
+    });
+  }
+
+  async function removeCategory(category: Category) {
+    if (products.some((product) => product.category === category.slug)) {
+      setCategoryError('Move this category’s products before deleting it.');
+      return;
+    }
+    if (window.confirm(`Delete the ${category.name} category?`)) {
+      if (apiBaseUrl) {
+        const result = await apiDelete<{ deleted: boolean }>(
+          `/api/v1/admin/categories/${encodeURIComponent(category.slug)}`,
+        );
+        if (!result) {
+          setCategoryError('Could not delete category. Check product assignments and admin access.');
+          return;
+        }
+      }
+      deleteCategory(category.slug);
+      setCategoryError('');
+      if (editingCategorySlug === category.slug) {
+        setEditingCategorySlug(null);
+        setCategoryForm(emptyCategoryForm);
+      }
+    }
+  }
+
+  async function saveStoreSettings(nextSettings: ShopSettings) {
+    if (apiBaseUrl) {
+      const saved = await apiPatch<ShopSettings>(
+        '/api/v1/admin/settings',
+        nextSettings,
+      );
+      if (!saved) return false;
+      updateShopSettings(saved);
+      return true;
+    }
+    updateShopSettings(nextSettings);
+    return true;
+  }
+
+  async function saveStock(product: Product, stockQuantity: number) {
+    const nextProduct = {
+      ...product,
+      stockQuantity: Math.max(0, stockQuantity),
+      inStock: stockQuantity > 0,
+    };
+    if (apiBaseUrl) {
+      const result = await apiPatch<{ updated: boolean }>(
+        `/api/v1/admin/products/${encodeURIComponent(product.id)}`,
+        { ...nextProduct, active: true },
+      );
+      if (!result) {
+        setInventoryError('Could not update stock. Check your admin access and try again.');
+        return false;
+      }
+    }
+    setInventoryError('');
+    updateProduct(nextProduct);
+    setStockDrafts((current) => {
+      const next = { ...current };
+      delete next[product.id];
+      return next;
+    });
+    return true;
+  }
+
+  async function removeProduct(product: Product) {
+    if (!window.confirm(`Delete ${product.name}? This removes it from the storefront.`)) return;
+    if (apiBaseUrl) {
+      const result = await apiDelete<{ deleted: boolean }>(
+        `/api/v1/admin/products/${encodeURIComponent(product.id)}`,
+      );
+      if (!result) {
+        setInventoryError('Could not delete product. Check your admin access and try again.');
+        return;
+      }
+    }
+    setInventoryError('');
+    deleteProduct(product.id);
+  }
+
+  async function changeOrderStatus(orderId: string, status: OrderStatus) {
+    if (apiOrders.some((order) => order.id === orderId)) {
+      const result = await apiPatch<{ status: OrderStatus }>(
+        `/api/v1/admin/orders/${encodeURIComponent(orderId)}/status`,
+        { status },
+      );
+      if (!result) {
+        setOrdersError('Could not update this order. Check your admin access and try again.');
+        return;
+      }
+      setApiOrders((current) => current.map((order) =>
+        order.id === orderId ? { ...order, status } : order,
+      ));
+      setOrdersError('');
+      return;
+    }
+    updateOrderStatus(orderId, status);
   }
 
   async function uploadProductImage(event: ChangeEvent<HTMLInputElement>) {
@@ -240,6 +497,18 @@ export function AdminDashboard() {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 shadow-sm">
+        <p className="text-sm text-muted-foreground">
+          Signed in as <span className="font-semibold text-foreground">{user.email}</span>
+        </p>
+        <button
+          className="rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
+          onClick={logout}
+          type="button"
+        >
+          Sign out
+        </button>
+      </div>
       <div className="grid gap-4 md:grid-cols-4">
         {[
           { Icon: PackageCheck, label: 'Orders', value: orders.length },
@@ -258,15 +527,24 @@ export function AdminDashboard() {
         ))}
       </div>
 
+      <StoreSettingsEditor
+        key={JSON.stringify(settings)}
+        settings={settings}
+        onSave={saveStoreSettings}
+      />
+
       {orders.length > 0 ? (
         <section className="rounded-lg border border-border bg-card p-5 shadow-sm">
           <h2 className="text-lg font-bold">Orders</h2>
+          {ordersError ? <p className="mt-2 text-sm font-medium text-rose-700" role="alert">{ordersError}</p> : null}
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
+            <table className="w-full min-w-[1050px] text-left text-sm">
               <thead className="border-b border-border text-muted-foreground">
                 <tr>
                   <th className="py-3">Order</th>
                   <th>Customer</th>
+                  <th>Contact</th>
+                  <th>Delivery address</th>
                   <th>Amount</th>
                   <th>Discount</th>
                   <th>Payment</th>
@@ -277,7 +555,12 @@ export function AdminDashboard() {
                 {orders.map((order) => (
                   <tr className="border-b border-border" key={order.id}>
                     <td className="py-3 font-semibold">{order.id}</td>
-                    <td>{order.user.email}</td>
+                    <td>
+                      <p className="font-semibold">{order.user.name}</p>
+                      <p className="text-xs text-muted-foreground">{order.user.email}</p>
+                    </td>
+                    <td>{order.phone || '—'}</td>
+                    <td className="max-w-64 whitespace-normal">{order.address || '—'}</td>
                     <td>₹{order.total}</td>
                     <td>
                       {order.discountAmount
@@ -289,10 +572,7 @@ export function AdminDashboard() {
                       <select
                         className="h-9 rounded-lg border border-input bg-background px-2"
                         onChange={(event) =>
-                          updateOrderStatus(
-                            order.id,
-                            event.target.value as OrderStatus,
-                          )
+                          void changeOrderStatus(order.id, event.target.value as OrderStatus)
                         }
                         value={order.status}
                       >
@@ -501,6 +781,7 @@ export function AdminDashboard() {
 
         <section className="rounded-lg border border-border bg-card p-5 shadow-sm">
           <h2 className="text-lg font-bold">Products and inventory</h2>
+          {inventoryError ? <p className="mt-3 text-sm font-medium text-rose-700" role="alert">{inventoryError}</p> : null}
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[860px] text-left text-sm">
               <thead className="border-b border-border text-muted-foreground">
@@ -558,13 +839,18 @@ export function AdminDashboard() {
                           className="h-9 w-20 rounded-lg border border-input bg-background px-2"
                           min={0}
                           onChange={(event) =>
-                            updateProductStock(
-                              product.id,
-                              Number(event.target.value),
-                            )
+                            setStockDrafts((current) => ({
+                              ...current,
+                              [product.id]: event.target.value,
+                            }))
                           }
+                          onBlur={() => {
+                            const draft = stockDrafts[product.id];
+                            if (draft !== undefined) void saveStock(product, Number(draft));
+                          }}
+                          onWheel={(event) => event.currentTarget.blur()}
                           type="number"
-                          value={stock}
+                          value={stockDrafts[product.id] ?? stock}
                         />
                       </td>
                       <td>
@@ -591,15 +877,7 @@ export function AdminDashboard() {
                           <button
                             aria-label={`Delete ${product.name}`}
                             className="grid size-9 place-items-center rounded-lg border border-border text-rose-700 hover:bg-rose-50"
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Delete ${product.name}? This removes it from the storefront.`,
-                                )
-                              ) {
-                                deleteProduct(product.id);
-                              }
-                            }}
+                            onClick={() => void removeProduct(product)}
                             type="button"
                           >
                             <Trash2 className="size-4" />
@@ -623,10 +901,15 @@ export function AdminDashboard() {
           <h2 className="text-base font-bold" id="orders-empty-heading">
             Orders
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            No orders yet. Product and inventory tools are shown first until
-            customer orders arrive.
-          </p>
+          {ordersError ? (
+            <p className="mt-1 text-sm font-medium text-rose-700" role="alert">
+              {ordersError}
+            </p>
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              No orders yet. New customer orders will appear here.
+            </p>
+          )}
         </section>
       ) : null}
 
@@ -638,9 +921,14 @@ export function AdminDashboard() {
           >
             <h2 className="flex items-center gap-2 text-lg font-bold">
               <Plus className="size-5" />
-              Create category
+              {editingCategorySlug ? 'Edit category' : 'Create category'}
             </h2>
             <div className="mt-4 grid gap-3">
+              {categoryError ? (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700" role="alert">
+                  {categoryError}
+                </p>
+              ) : null}
               <AdminInput
                 label="Name"
                 onChange={(value) => updateCategoryForm('name', value)}
@@ -648,11 +936,33 @@ export function AdminDashboard() {
                 value={categoryForm.name}
               />
               <AdminInput
+                disabled={Boolean(editingCategorySlug)}
                 label="Slug"
                 onChange={(value) => updateCategoryForm('slug', slugify(value))}
                 required
                 value={categoryForm.slug}
               />
+              <label>
+                <span className="text-sm font-medium">Badge color</span>
+                <select
+                  className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                  onChange={(event) =>
+                    setCategoryForm((current) => ({
+                      ...current,
+                      color: event.target.value,
+                    }))
+                  }
+                  value={categoryForm.color}
+                >
+                  <option value="bg-teal-100 text-teal-900">Teal</option>
+                  <option value="bg-rose-100 text-rose-900">Rose</option>
+                  <option value="bg-sky-100 text-sky-900">Sky</option>
+                  <option value="bg-amber-100 text-amber-950">Amber</option>
+                  <option value="bg-emerald-100 text-emerald-950">Emerald</option>
+                  <option value="bg-indigo-100 text-indigo-950">Indigo</option>
+                  <option value="bg-zinc-100 text-zinc-900">Zinc</option>
+                </select>
+              </label>
               <label>
                 <span className="text-sm font-medium">Description</span>
                 <textarea
@@ -667,8 +977,21 @@ export function AdminDashboard() {
             </div>
             <button className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800">
               <Save className="size-4" />
-              Create category
+              {editingCategorySlug ? 'Save category' : 'Create category'}
             </button>
+            {editingCategorySlug ? (
+              <button
+                className="mt-2 h-10 w-full rounded-lg border border-border px-4 text-sm font-semibold"
+                onClick={() => {
+                  setEditingCategorySlug(null);
+                  setCategoryError('');
+                  setCategoryForm(emptyCategoryForm);
+                }}
+                type="button"
+              >
+                Cancel edit
+              </button>
+            ) : null}
           </form>
 
           <div>
@@ -686,6 +1009,22 @@ export function AdminDashboard() {
                   <p className="mt-1 text-sm leading-6 text-muted-foreground">
                     {category.description}
                   </p>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted"
+                      onClick={() => editCategory(category)}
+                      type="button"
+                    >
+                      <Pencil className="size-3.5" /> Edit
+                    </button>
+                    <button
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-rose-700 hover:bg-rose-50"
+                      onClick={() => removeCategory(category)}
+                      type="button"
+                    >
+                      <Trash2 className="size-3.5" /> Delete
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -693,6 +1032,84 @@ export function AdminDashboard() {
         </div>
       </section>
     </div>
+  );
+}
+
+function StoreSettingsEditor({
+  settings,
+  onSave,
+}: {
+  settings: ShopSettings;
+  onSave: (settings: ShopSettings) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState(settings);
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    setSaving(true);
+    setSaveError('');
+    if (!(await onSave(draft))) {
+      setSaveError('Could not save store details. Check your admin access and try again.');
+    }
+    setSaving(false);
+  }
+
+  return (
+    <section className="rounded-lg border border-border bg-card p-5 shadow-sm">
+      <div className="mb-4">
+        <h2 className="text-lg font-bold">Store details</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Update the shop name and contact details shown across the storefront.
+        </p>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <AdminInput
+          label="Store name"
+          onChange={(value) => setDraft((current) => ({ ...current, name: value }))}
+          required
+          value={draft.name}
+        />
+        <AdminInput
+          label="WhatsApp number (country code, digits only)"
+          onChange={(value) => setDraft((current) => ({ ...current, phone: value.replace(/\D/g, '') }))}
+          required
+          value={draft.phone}
+        />
+        <AdminInput
+          label="Display phone"
+          onChange={(value) => setDraft((current) => ({ ...current, displayPhone: value }))}
+          required
+          value={draft.displayPhone}
+        />
+        <AdminInput
+          label="Opening hours"
+          onChange={(value) => setDraft((current) => ({ ...current, hours: value }))}
+          required
+          value={draft.hours}
+        />
+        <label className="md:col-span-2">
+          <span className="text-sm font-medium">Store address</span>
+          <textarea
+            className="mt-1 min-h-20 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
+            onChange={(event) =>
+              setDraft((current) => ({ ...current, address: event.target.value }))
+            }
+            required
+            value={draft.address}
+          />
+        </label>
+      </div>
+      <button
+        className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800"
+        disabled={saving}
+        onClick={() => void save()}
+        type="button"
+      >
+        <Save className="size-4" /> {saving ? 'Saving…' : 'Save store details'}
+      </button>
+      {saveError ? <p className="mt-2 text-sm font-medium text-rose-700" role="alert">{saveError}</p> : null}
+    </section>
   );
 }
 
@@ -726,6 +1143,9 @@ function AdminInput({
         max={max}
         min={min}
         onChange={(event) => onChange(event.target.value)}
+        onWheel={
+          type === 'number' ? (event) => event.currentTarget.blur() : undefined
+        }
         placeholder={placeholder}
         required={required}
         type={type}
@@ -844,7 +1264,7 @@ function formToCategory(form: CategoryForm): Category {
     name: form.name.trim(),
     slug,
     description: form.description.trim(),
-    color: 'bg-muted text-muted-foreground',
+    color: form.color,
   };
 }
 

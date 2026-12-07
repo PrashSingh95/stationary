@@ -22,14 +22,37 @@ type orderItemResponse struct {
 }
 
 type orderResponse struct {
-	ID            string              `json:"id"`
-	UserID        string              `json:"userId"`
-	Status        string              `json:"status"`
-	PaymentMethod string              `json:"paymentMethod"`
-	PaymentStatus string              `json:"paymentStatus"`
-	TotalAmount   int                 `json:"totalAmount"`
-	CreatedAt     string              `json:"createdAt"`
-	Items         []orderItemResponse `json:"items"`
+	ID             string               `json:"id"`
+	UserID         string               `json:"userId"`
+	User           orderUserResponse    `json:"user"`
+	Address        orderAddressResponse `json:"address"`
+	Status         string               `json:"status"`
+	PaymentMethod  string               `json:"paymentMethod"`
+	PaymentStatus  string               `json:"paymentStatus"`
+	TotalAmount    int                  `json:"totalAmount"`
+	Subtotal       int                  `json:"subtotal"`
+	DiscountAmount int                  `json:"discountAmount"`
+	Total          int                  `json:"total"`
+	CreatedAt      string               `json:"createdAt"`
+	Items          []orderItemResponse  `json:"items"`
+}
+
+type orderUserResponse struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Role  string `json:"role"`
+}
+
+type orderAddressResponse struct {
+	ID            string `json:"id"`
+	RecipientName string `json:"recipientName"`
+	Phone         string `json:"phone"`
+	Line1         string `json:"line1"`
+	Line2         string `json:"line2"`
+	City          string `json:"city"`
+	State         string `json:"state"`
+	PostalCode    string `json:"postalCode"`
 }
 
 func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) {
@@ -199,8 +222,11 @@ func (s *Server) cancelOrder(w http.ResponseWriter, r *http.Request) {
 func (s *Server) loadOrders(r *http.Request, whereClause string, args ...any) ([]orderResponse, error) {
 	rows, err := s.db.Query(
 		r.Context(),
-		`select o.id::text, o.user_id::text, o.status, o.payment_method, o.payment_status, o.total_amount, o.created_at::text
-		 from orders o `+whereClause,
+		`select o.id::text, o.user_id::text, u.name, u.email, u.role,
+		       coalesce(a.id::text, ''), coalesce(a.recipient_name, ''), coalesce(a.phone, ''),
+		       coalesce(a.line1, ''), coalesce(a.line2, ''), coalesce(a.city, ''), coalesce(a.state, ''), coalesce(a.postal_code, ''),
+		       o.status, o.payment_method, o.payment_status, o.total_amount, o.created_at::text
+		 from orders o join users u on u.id = o.user_id left join addresses a on a.id = o.address_id `+whereClause,
 		args...,
 	)
 	if err != nil {
@@ -211,9 +237,17 @@ func (s *Server) loadOrders(r *http.Request, whereClause string, args ...any) ([
 	orders := []orderResponse{}
 	for rows.Next() {
 		var order orderResponse
-		if err := rows.Scan(&order.ID, &order.UserID, &order.Status, &order.PaymentMethod, &order.PaymentStatus, &order.TotalAmount, &order.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&order.ID, &order.UserID, &order.User.Name, &order.User.Email, &order.User.Role,
+			&order.Address.ID, &order.Address.RecipientName, &order.Address.Phone,
+			&order.Address.Line1, &order.Address.Line2, &order.Address.City, &order.Address.State, &order.Address.PostalCode,
+			&order.Status, &order.PaymentMethod, &order.PaymentStatus, &order.TotalAmount, &order.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
+		order.User.ID = order.UserID
+		order.Subtotal = order.TotalAmount
+		order.Total = order.TotalAmount
 		items, err := s.loadOrderItems(r, order.ID)
 		if err != nil {
 			return nil, err

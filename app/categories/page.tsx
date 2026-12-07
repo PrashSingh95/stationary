@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 
-import { CategoryCard } from '@/components/CategoryCard';
+import { StoreCategoryGrid } from '@/components/commerce/StoreCategoryGrid';
 import { SectionHeader } from '@/components/SectionHeader';
 import { SiteShell } from '@/components/SiteShell';
 import { listCategories } from '@/lib/api/products';
@@ -21,11 +21,7 @@ export default async function CategoriesPage() {
           title="Shop by what you need"
           text="Every category leads to a focused product shelf with the same quick search and ordering flow."
         />
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {categories.map((category) => (
-            <CategoryCard category={category} key={category.slug} />
-          ))}
-        </div>
+        <StoreCategoryGrid fallback={categories} />
       </main>
     </SiteShell>
   );

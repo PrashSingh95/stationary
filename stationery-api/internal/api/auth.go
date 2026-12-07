@@ -53,9 +53,6 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	role := "customer"
-	if request.Email == strings.ToLower(strings.TrimSpace(s.config.AdminEmail)) {
-		role = "admin"
-	}
 
 	var user userResponse
 	err = s.db.QueryRow(

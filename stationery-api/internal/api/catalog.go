@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,89 @@ type categoryResponse struct {
 	Slug        string `json:"slug"`
 	Description string `json:"description"`
 	Color       string `json:"color"`
+}
+
+type categoryWriteRequest struct {
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Description string `json:"description"`
+	Color       string `json:"color"`
+}
+
+func (s *Server) adminCreateCategory(w http.ResponseWriter, r *http.Request) {
+	var category categoryWriteRequest
+	if err := decodeJSON(r, &category); err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_CATEGORY", "Invalid category")
+		return
+	}
+	category.Name = strings.TrimSpace(category.Name)
+	category.Slug = strings.TrimSpace(category.Slug)
+	category.Description = strings.TrimSpace(category.Description)
+	category.Color = strings.TrimSpace(category.Color)
+	if category.Name == "" || category.Slug == "" || category.Description == "" || category.Color == "" {
+		writeError(w, http.StatusBadRequest, "INVALID_CATEGORY", "Name, slug, description, and color are required")
+		return
+	}
+	_, err := s.db.Exec(r.Context(),
+		`insert into categories (name, slug, description, color, display_order) values ($1, $2, $3, $4, (select coalesce(max(display_order), 0) + 1 from categories))`,
+		category.Name, category.Slug, category.Description, category.Color,
+	)
+	if err != nil {
+		writeError(w, http.StatusConflict, "CATEGORY_CREATE_FAILED", "Could not create category; its slug may already exist")
+		return
+	}
+	writeJSON(w, http.StatusCreated, category)
+}
+
+func (s *Server) adminUpdateCategory(w http.ResponseWriter, r *http.Request) {
+	var category categoryWriteRequest
+	if err := decodeJSON(r, &category); err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_CATEGORY", "Invalid category")
+		return
+	}
+	category.Name = strings.TrimSpace(category.Name)
+	category.Description = strings.TrimSpace(category.Description)
+	category.Color = strings.TrimSpace(category.Color)
+	if category.Name == "" || category.Description == "" || category.Color == "" {
+		writeError(w, http.StatusBadRequest, "INVALID_CATEGORY", "Name, description, and color are required")
+		return
+	}
+	result, err := s.db.Exec(r.Context(),
+		`update categories set name = $1, description = $2, color = $3, updated_at = now() where slug = $4 and is_active = true`,
+		category.Name, category.Description, category.Color, chi.URLParam(r, "slug"),
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "CATEGORY_UPDATE_FAILED", "Could not update category")
+		return
+	}
+	if result.RowsAffected() == 0 {
+		writeError(w, http.StatusNotFound, "CATEGORY_NOT_FOUND", "Category not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, category)
+}
+
+func (s *Server) adminDeleteCategory(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	var hasProducts bool
+	if err := s.db.QueryRow(r.Context(), `select exists(select 1 from products where category_slug = $1 and is_active = true)`, slug).Scan(&hasProducts); err != nil {
+		writeError(w, http.StatusInternalServerError, "CATEGORY_QUERY_FAILED", "Could not check category products")
+		return
+	}
+	if hasProducts {
+		writeError(w, http.StatusConflict, "CATEGORY_HAS_PRODUCTS", "Move or delete this category's products first")
+		return
+	}
+	result, err := s.db.Exec(r.Context(), `update categories set is_active = false, updated_at = now() where slug = $1 and is_active = true`, slug)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "CATEGORY_DELETE_FAILED", "Could not delete category")
+		return
+	}
+	if result.RowsAffected() == 0 {
+		writeError(w, http.StatusNotFound, "CATEGORY_NOT_FOUND", "Category not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 type productResponse struct {

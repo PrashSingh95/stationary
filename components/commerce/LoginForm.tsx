@@ -13,14 +13,24 @@ export function LoginForm() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  function submit(event: { preventDefault: () => void }) {
+  async function submit(event: { preventDefault: () => void }) {
     event.preventDefault();
-    const user =
-      mode === 'register'
-        ? register(name || 'Customer', email, password)
-        : login(email, password);
-    router.push(user.role === 'admin' ? '/admin' : '/cart');
+    setError('');
+    setSubmitting(true);
+    try {
+      const user =
+        mode === 'register'
+          ? await register(name || 'Customer', email, password)
+          : await login(email, password);
+      router.push(user.role === 'admin' ? '/admin' : '/cart');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not sign in. Try again.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -63,20 +73,18 @@ export function LoginForm() {
         <span className="text-sm font-medium">Password</span>
         <input
           className="mt-1 h-11 w-full rounded-lg border border-input bg-background px-3 outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-100"
-          minLength={4}
+          minLength={mode === 'register' ? 8 : undefined}
           onChange={(event) => setPassword(event.target.value)}
           required
           type="password"
           value={password}
         />
       </label>
-      <button className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-teal-700 font-semibold text-white hover:bg-teal-800">
+      {error ? <p className="mb-3 text-sm font-medium text-rose-700" role="alert">{error}</p> : null}
+      <button className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-teal-700 font-semibold text-white hover:bg-teal-800" disabled={submitting}>
         <LogIn className="size-4" />
-        {mode === 'login' ? 'Login' : 'Create account'}
+        {submitting ? 'Please wait…' : mode === 'login' ? 'Login' : 'Create account'}
       </button>
-      <p className="mt-4 text-xs leading-5 text-muted-foreground">
-        For admin demo, login with any email containing “admin”.
-      </p>
     </form>
   );
 }

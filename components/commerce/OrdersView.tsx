@@ -17,11 +17,6 @@ export function OrdersView() {
           <Link className="rounded-lg bg-muted px-3 py-2 text-sm font-semibold" href="/cart">
             Cart
           </Link>
-          {user?.role === 'admin' ? (
-            <Link className="rounded-lg bg-muted px-3 py-2 text-sm font-semibold" href="/admin">
-              Admin
-            </Link>
-          ) : null}
           <button
             className="rounded-lg border border-border px-3 py-2 text-left text-sm font-semibold"
             onClick={logout}

@@ -2,25 +2,23 @@ import Image from 'next/image';
 import Link from 'next/link';
 import {
   ArrowRight,
-  BadgeCheck,
   Clock,
   MessageCircle,
   PackageCheck,
   Truck,
 } from 'lucide-react';
 
-import { CategoryCard } from '@/components/CategoryCard';
-import { ProductCard } from '@/components/ProductCard';
+import { StoreCategoryGrid } from '@/components/commerce/StoreCategoryGrid';
 import { SectionHeader } from '@/components/SectionHeader';
 import { SiteShell } from '@/components/SiteShell';
-import { makeWhatsAppUrl, shop } from '@/data/shop';
+import { StoreWhatsAppLink } from '@/components/commerce/StoreWhatsAppLink';
+import { StoreInfoPanel } from '@/components/commerce/StoreInfoPanel';
+import { StoreProductGrid } from '@/components/commerce/StoreProductGrid';
 import { listCategories, listProducts } from '@/lib/api/products';
 
 export default async function Home() {
   const categories = await listCategories();
   const products = await listProducts();
-  const featuredProducts = products.filter((product) => product.featured).slice(0, 4);
-  const popularProducts = products.filter((product) => product.popular).slice(0, 4);
 
   return (
     <SiteShell>
@@ -50,15 +48,10 @@ export default async function Home() {
                   Shop products
                   <ArrowRight className="size-4 transition group-hover:translate-x-1" />
                 </Link>
-                <a
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 font-bold text-white shadow-lg shadow-emerald-900/15 transition hover:bg-emerald-700"
-                  href={makeWhatsAppUrl()}
-                  target="_blank"
-                  rel="noreferrer"
-                >
+                <StoreWhatsAppLink className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 font-bold text-white shadow-lg shadow-emerald-900/15 transition hover:bg-emerald-700">
                   <MessageCircle className="size-4" />
                   WhatsApp us
-                </a>
+                </StoreWhatsAppLink>
               </div>
               <div className="mt-8 grid grid-cols-3 gap-3 text-sm">
                 {[
@@ -103,11 +96,7 @@ export default async function Home() {
             title="Find the right supplies faster"
             text="Start with a category, then filter or search products instantly."
           />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {categories.map((category) => (
-              <CategoryCard category={category} key={category.slug} />
-            ))}
-          </div>
+          <StoreCategoryGrid fallback={categories} />
         </section>
 
         <section className="bg-white/80 py-16">
@@ -117,11 +106,7 @@ export default async function Home() {
               title="Popular essentials ready now"
               text="Check price and availability, then send an order request through WhatsApp."
             />
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {featuredProducts.map((product) => (
-                <ProductCard product={product} key={product.id} />
-              ))}
-            </div>
+          <StoreProductGrid fallback={products} mode="featured" />
           </div>
         </section>
 
@@ -174,7 +159,7 @@ export default async function Home() {
                 {
                   Icon: Clock,
                   title: 'Practical hours',
-                  text: `${shop.hours} for school and office needs.`,
+                  text: 'Visit during the posted shop hours for school and office needs.',
                 },
               ].map(({ Icon, title, text }) => (
                 <div
@@ -197,53 +182,12 @@ export default async function Home() {
             eyebrow="Popular products"
             title="Frequently requested items"
           />
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {popularProducts.map((product) => (
-              <ProductCard product={product} key={product.id} />
-            ))}
-          </div>
+          <StoreProductGrid fallback={products} mode="popular" />
         </section>
 
         <section className="bg-white/80 py-16">
           <div className="mx-auto grid max-w-7xl gap-6 px-4 sm:px-6 md:grid-cols-2 lg:px-8">
-            <div className="rounded-lg border border-emerald-900/10 bg-white p-6 shadow-sm shadow-emerald-950/5">
-              <BadgeCheck className="size-8 text-emerald-700" />
-              <h2 className="mt-4 text-2xl font-black text-emerald-950">
-                Store information
-              </h2>
-              <dl className="mt-5 grid gap-4 text-sm">
-                <div>
-                  <dt className="font-semibold">Address</dt>
-                  <dd className="mt-1 text-muted-foreground">{shop.address}</dd>
-                </div>
-                <div>
-                  <dt className="font-semibold">Timings</dt>
-                  <dd className="mt-1 text-muted-foreground">{shop.hours}</dd>
-                </div>
-                <div>
-                  <dt className="font-semibold">Phone</dt>
-                  <dd className="mt-1 text-muted-foreground">{shop.displayPhone}</dd>
-                </div>
-              </dl>
-            </div>
-            <div className="rounded-lg border border-orange-200 bg-orange-50 p-6 shadow-sm shadow-orange-950/5">
-              <MessageCircle className="size-8 text-emerald-700" />
-              <h2 className="mt-4 text-2xl font-black text-emerald-950">
-                Need something specific?
-              </h2>
-              <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                Send a product name, school list, or print requirement on
-                WhatsApp and the shop can confirm price and availability.
-              </p>
-              <a
-                className="mt-5 inline-flex h-11 items-center justify-center rounded-lg bg-emerald-600 px-5 font-bold text-white transition hover:bg-emerald-700"
-                href={makeWhatsAppUrl()}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Contact on WhatsApp
-              </a>
-            </div>
+            <StoreInfoPanel />
           </div>
         </section>
       </main>

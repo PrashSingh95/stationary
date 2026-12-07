@@ -6,18 +6,19 @@ import { Menu, Search, ShoppingBag } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 import { CartNavButton } from '@/components/commerce/CartNavButton';
+import { useCommerce } from '@/components/commerce/CommerceProvider';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 export function Navbar() {
   const pathname = usePathname();
+  const { settings } = useCommerce();
   const [menuOpen, setMenuOpen] = useState(false);
   const isProductsPage = pathname === '/products';
   const links = [
     ['Categories', '/categories'],
     ['Products', '/products'],
     ['Orders', '/orders'],
-    ['Admin', '/admin'],
     ['About', '/about'],
     ['Contact', '/contact'],
   ];
@@ -31,10 +32,7 @@ export function Navbar() {
           </span>
           <span className="min-w-0 leading-none tracking-tight">
             <span className="block text-lg font-black uppercase text-emerald-950 sm:text-xl">
-              BABA PUSTAK
-            </span>
-            <span className="mt-0.5 block text-base font-black uppercase text-emerald-800 sm:text-lg">
-              BHANDAR
+              {settings.name}
             </span>
           </span>
         </Link>

@@ -1,17 +1,20 @@
 import type { Metadata } from 'next';
 
 import { AdminDashboard } from '@/components/commerce/AdminDashboard';
-import { SiteShell } from '@/components/SiteShell';
 
 export const metadata: Metadata = {
-  title: 'Admin',
+  title: 'Store administration',
   description: 'Manage orders and inventory for BABA PUSTAK BHANDAR.',
+  robots: {
+    index: false,
+    follow: false,
+  },
 };
 
 export default function AdminPage() {
   return (
-    <SiteShell>
-      <main className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+    <main className="min-h-screen bg-background px-4 py-12 text-foreground sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl">
         <div className="mb-8">
           <p className="text-sm font-semibold uppercase text-teal-700">Admin</p>
           <h1 className="mt-2 text-4xl font-black tracking-tight">
@@ -22,7 +25,7 @@ export default function AdminPage() {
           </p>
         </div>
         <AdminDashboard />
-      </main>
-    </SiteShell>
+      </div>
+    </main>
   );
 }

@@ -2,9 +2,11 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { CreditCard, IndianRupee, MapPin } from 'lucide-react';
 
 import { useCommerce } from '@/components/commerce/CommerceProvider';
+import { apiBaseUrl } from '@/lib/api/client';
 import type { PaymentMethod } from '@/types/commerce';
 
 export function CheckoutForm() {
@@ -15,8 +17,11 @@ export function CheckoutForm() {
     cartItems,
     cartTotal,
     placeOrder,
+    user,
   } = useCommerce();
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
+  const [submitError, setSubmitError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     recipientName: '',
     phone: '',
@@ -31,10 +36,17 @@ export function CheckoutForm() {
     setForm((current) => ({ ...current, [field]: value }));
   }
 
-  function submit(event: { preventDefault: () => void }) {
+  async function submit(event: { preventDefault: () => void }) {
     event.preventDefault();
-    const order = placeOrder({ address: form, paymentMethod });
-    router.push(`/orders/${order.id}`);
+    setSubmitError('');
+    setSubmitting(true);
+    try {
+      const order = await placeOrder({ address: form, paymentMethod });
+      router.push(`/orders/${order.id}`);
+    } catch (caught) {
+      setSubmitError(caught instanceof Error ? caught.message : 'Could not place the order. Try again.');
+      setSubmitting(false);
+    }
   }
 
   if (cartItems.length === 0) {
@@ -109,6 +121,13 @@ export function CheckoutForm() {
 
       <aside className="h-fit rounded-lg border border-border bg-card p-5 shadow-sm">
         <h2 className="text-lg font-bold">Review order</h2>
+        {apiBaseUrl && !user ? (
+          <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+            Sign in before checkout so your order can be saved and tracked.{' '}
+            <Link className="font-bold underline" href="/login">Login</Link>
+          </p>
+        ) : null}
+        {submitError ? <p className="mt-3 rounded-lg bg-rose-50 p-3 text-sm font-medium text-rose-700" role="alert">{submitError}</p> : null}
         <div className="mt-4 space-y-3">
           {cartItems.map((item) => (
             <p className="flex justify-between gap-3 text-sm" key={item.product.id}>
@@ -138,9 +157,9 @@ export function CheckoutForm() {
             <span>₹{cartGrandTotal}</span>
           </p>
         </div>
-        <button className="mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-teal-700 font-semibold text-white hover:bg-teal-800">
+        <button className="mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-teal-700 font-semibold text-white hover:bg-teal-800" disabled={submitting || (Boolean(apiBaseUrl) && !user)}>
           <IndianRupee className="size-4" />
-          Place order
+          {submitting ? 'Placing order…' : 'Place order'}
         </button>
       </aside>
     </form>
